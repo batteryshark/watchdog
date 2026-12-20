@@ -1,5 +1,7 @@
 # Watchdog
 
+<img src="assets/watchdog-mark.png" alt="Watchdog mascot, an orange dog wearing a stopwatch on its collar" width="160">
+
 Leave an OpenCode run unattended with a shared time or token budget for its
 lead and workers. The first limit reached stops that run. Other sessions
 remain free to work.
