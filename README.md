@@ -2,79 +2,79 @@
 
 <img src="assets/watchdog-mark.png" alt="Watchdog mascot, an orange dog wearing a stopwatch on its collar" width="160">
 
-Leave an OpenCode run unattended with a shared time or token budget for its
-lead and workers. The first limit reached stops that run. Other sessions
-remain free to work.
+Walk away from your agents. Watchdog gives every run in OpenChamber a generous limit by itself, stops a
+runaway with all its helpers, and sends you a message when it stops one, or one goes quiet or breaks off.
 
 ## Run it
 
-Use Linux, Python 3.10+ and the OpenCode V2 CLI connected to the same server
-as the lead. From this checkout, keep this running in a terminal:
+Use Linux and Python 3.10+, on the machine or in the container where OpenChamber runs. Watchdog reaches the
+agents through OpenChamber, so it works with the OpenCode inside it. Nothing else to install.
 
 ```sh
-python3 watch.py serve --interval 15
+export WATCHDOG_SERVER=http://127.0.0.1:3000             # the default
+export OPENCHAMBER_UI_PASSWORD_FILE=/path/to/password    # if OpenChamber asks for one
+python3 watch.py serve --timeout 48h --tokens 125000000 --cached 5000000000 \
+  --worker-tokens 25000000 --worker-cached 2500000000 --quiet 30m --space /tmp --data ~ --backup 26h
 ```
 
-In a second terminal, use the same account, environment and checkout. Replace
-the example IDs. Keep the lead and all existing assigned workers idle until
-registration succeeds. Use dedicated sessions for the whole run.
+Give at least one limit. Choose them well above your longest good run: they are for catching runaways.
+
+- `--timeout 24h` counts wall time. Use `s`, `m` or `h`.
+- `--tokens` counts new input + visible output + reasoning. What goes into the cache is new input. `--cached` counts cache reads.
+- `--worker-tokens` and `--worker-cached` stop only the helper that reaches them. The rest of the run carries on.
+- `--quiet 30m` sends a message when a working run shows nothing for that long. It stops nothing.
+- `--space /tmp` looks after the folder where agents put temporary files, because one agent can fill it for all. At 15% left
+  it sends a message and asks the agents at work to clear up their own. It deletes what hasn't changed for a week.
+- `--data ~` watches the disk that holds the work itself. It deletes nothing there. Like the message for `--space`, this one
+  comes once, again at 5% left, and afresh once there has been more than 20%.
+- `--backup 26h` sends a message when a backup failed, or the last one is older than that. Watchdog makes none itself: whatever
+  does writes `ok`, or what went wrong, to the file `backup` beside Watchdog's own. A late one gets an hour to catch up,
+  for a machine that was off. Before the first note there is nothing to miss.
 
 ```sh
-python3 watch.py register ses_LEAD ses_WORKER --timeout 30m --tokens 100000 --cached 2000000
-python3 watch.py status
+python3 watch.py status        # when it last looked, and each run's title and use
+python3 watch.py try ses_ID    # prove that stopping works, on a session you can spare
 ```
 
-Workers are optional. Supply any one limit or combine them:
+## What a run is
 
-- `--timeout 1h` counts wall time from registration, including restarts. Use `s`, `m` or `h`.
-- `--tokens 100000` counts uncached input + visible output + reasoning.
-- `--cached 2000000` counts cache reads. Cache writes are separate and excluded.
+One unbroken stretch of work: a session with everything it started, until all of them have rested for 15 minutes.
+Nobody signs up, and no run is exempt.
+
+The limits count from the owner's last message, so a conversation he takes part in is never cut off. A stopped run
+stays stopped until he writes to it, and then starts fresh. Messages from other agents and from schedules don't
+count. Write to the lead: a message inside a helper's own conversation doesn't count either.
+
+## Messages
+
+They go to [Nod](https://github.com/batteryshark/nod) as cards, and wait on disk until Nod has taken them:
 
 ```sh
-python3 watch.py stop ses_LEAD        # latch and interrupt now
-python3 watch.py rearm ses_LEAD       # same members and limits, fresh budget
-python3 watch.py unregister ses_LEAD  # release supervision without stopping work
+export NOD_SERVER=https://nod.example          # without it, messages go to the log
+export NOD_TOKEN_FILE=/path/to/sender-token    # a sender made on Nod's admin page
+export WATCHDOG_LINK=openchamber://session/    # optional: opens the run in the OpenChamber app; its ID goes on the end
 ```
 
-While latched, every pass repeats interrupts, including for new children.
-Rearm only when quiet; resume work yourself. To change limits or assignments,
-unregister and register again. Ctrl-C exits the service; saved runs remain.
-`status` shows saved state, not a service heartbeat. State lives under
-`${XDG_STATE_HOME:-~/.local/state}/watchdog/`. Set `OPENCODE_BIN` if needed.
+**Goes on after a restart.** Whatever the options, work that a restart of OpenChamber cut off is set going again within
+two looks, and its agent is told which helpers were cut off with it. What a limit or you stopped stays stopped. Work that
+is cut off again after three such starts within an hour stays down, and you get a message.
 
-## What it covers
+**Broke off.** You also get a message when work ends on an error.
 
-One pass pages OpenCode session metadata for all runs. No registrations means
-no requests. Only listed IDs and their **new** descendants count. Watchdog
-follows `parentID` and local OpenChamber `operator-child` (ownWork) links.
-Existing IDs start at their current counters; new children start at zero.
-Local Inference directories (`local-inference` or `Local Inference`) are
-excluded, including on the individual metadata check before each interrupt.
-Keep sessions in place; OpenCode has no atomic check-location-and-stop call.
+## What it can't do
 
-Missing members, bad or decreasing counters, interrupted checks and failed
-list requests latch a stop. A malformed metadata object can stop every run
-that can't rule out a new child. Watchdog saves the latch before issuing
-scoped `POST /api/session/{id}/interrupt` calls. If OpenCode is down, it
-retries when reachable. Inspect service errors before rearming.
-
-If saving the counts fails, Watchdog tries once to save a stop instead.
-`stop persistence unconfirmed` means neither save completed cleanly.
-Watchdog still tries to interrupt the run. Check `status` before relying
-on the stop.
-
-**Polling can overshoot.** Each pass takes time, then sleeps for the interval.
-Concurrent or unfinished calls, delayed counts, outages and downtime have no
-fixed overshoot bound. A lost state file, failed storage or invisible children
-can defeat supervision. Only executions owned by this server can be interrupted;
-detached processes and other machines are outside its reach.
+- After a restart, it doesn't notice a command that ran in the background of a conversation that was resting. That command is
+  gone, and its agent isn't told.
+- It looks every 15 seconds, so a run can go somewhat over its limit, and a helper that lives shorter can be missed. Work that
+  began since the last look before a restart isn't set going again.
+- If it can't look, it stops nothing and tries again. When it isn't running, nothing is limited: watch the time in `status`.
+- It stops agents, not the commands they left in the background, nor model calls made outside OpenChamber.
+- Keep its files in `${XDG_STATE_HOME:-~/.local/state}/watchdog/` where agents can't write, or one could undo its own limit.
 
 ## Reading the code
 
-Start with `serve()` in [watch.py](watch.py). It calls `check()` once per
-pass. `begin_check()` picks who to stop before paging. `apply_snapshot()`
-finds new workers and checks the limits. Follow each `save()` in `check()`
-to the next `interrupt()`. [run_state.py](run_state.py) handles locking and
-writes. [opencode_api.py](opencode_api.py) runs the CLI and reads session metadata.
+Start with `serve()` in [watch.py](watch.py). [every_run.py](every_run.py) counts, decides and stops;
+[space.py](space.py) watches the disks and clears temporary files; [backup.py](backup.py) reads how the last backup went;
+[nod.py](nod.py) sends the messages. [opencode_api.py](opencode_api.py) signs in to OpenChamber, and [run_state.py](run_state.py) saves the file.
 
 Offline tests: `python3 -B -m unittest -q`.
