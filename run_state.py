@@ -1,4 +1,4 @@
-"""Serialize access to runs.json and persist each checkpoint before returning."""
+"""One writer at a time for Watchdog's file, and each save complete or absent."""
 from contextlib import contextmanager
 import fcntl
 import json
